@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<title>Wardrobe</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/icon-192.png">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<main id="screen" aria-live="polite"></main>
+<nav id="tabs" hidden>
+  <button data-tab="dress">Dress</button>
+  <button data-tab="closet">Closet</button>
+  <button data-tab="looks">Looks</button>
+  <button data-tab="me">Me</button>
+</nav>
+<div id="toast" role="status"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

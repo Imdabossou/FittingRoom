@@ -1,0 +1,17 @@
+# PyTorch comes first, from the index matching your GPU, e.g. for AMD (ROCm):
+#   pip install --index-url https://download.pytorch.org/whl/rocm6.4 torch==2.9.1 torchvision==0.24.1
+# or for NVIDIA (CUDA): https://download.pytorch.org/whl/cu128
+accelerate==1.16.0
+diffusers==0.43.0
+transformers==5.23.0
+safetensors==0.8.0
+huggingface-hub==2.4.0
+numpy==2.5.4
+opencv-python-headless==5.0.0.93
+pillow==13.0.0
+fastapi==0.163.1
+uvicorn==0.54.0
+python-multipart==0.0.34
+# Built from source with --no-build-isolation (CPU-only is enough; DensePose runs once per photo):
+#   FORCE_CUDA=0 pip install --no-build-isolation "git+https://github.com/facebookresearch/detectron2.git"
+#   pip install --no-build-isolation "git+https://github.com/facebookresearch/detectron2.git#subdirectory=projects/DensePose"
