@@ -1,6 +1,7 @@
 # PyTorch comes first, from the index matching your GPU, e.g. for AMD (ROCm):
-#   pip install --index-url https://download.pytorch.org/whl/rocm6.4 torch==2.9.1 torchvision==0.24.1
-# or for NVIDIA (CUDA): https://download.pytorch.org/whl/cu128
+#   pip install --index-url https://download.pytorch.org/whl/rocm7.2 torch==2.14.1 torchvision==0.29.1
+# or for NVIDIA (CUDA): https://download.pytorch.org/whl/cu130
+# Older PyTorch than 2.10 can run code from a crafted model file (CVE-2026-24747), so don't go lower.
 accelerate==1.16.0
 diffusers==0.43.0
 transformers==5.23.0

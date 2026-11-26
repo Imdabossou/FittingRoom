@@ -10,8 +10,9 @@ Needs a GPU with 8 GB of memory or more (tested on an AMD Radeon RX 7600M XT wit
 ```sh
 cd server
 python3.12 -m venv .venv && . .venv/bin/activate
-pip install --index-url https://download.pytorch.org/whl/rocm6.4 torch==2.9.1 torchvision==0.24.1   # or a CUDA build
+pip install --index-url https://download.pytorch.org/whl/rocm7.2 torch==2.14.1 torchvision==0.29.1   # NVIDIA: whl/cu130
 pip install -r requirements.txt
+pip install setuptools wheel ninja                 # needed to build detectron2 below
 FORCE_CUDA=0 pip install --no-build-isolation "git+https://github.com/facebookresearch/detectron2.git"
 pip install --no-build-isolation "git+https://github.com/facebookresearch/detectron2.git#subdirectory=projects/DensePose"
 python download_models.py ~/fittingroom-models          # about 6.5 GB
