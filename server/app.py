@@ -21,7 +21,7 @@ from engine.garment import extract
 from gpu import Worker, image_part
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "0.1.1"
+VERSION = "0.1.2"
 DATA = Path(os.environ.get("FITTINGROOM_DATA", ROOT.parent / "data"))
 MODELS = os.environ.get("FITTINGROOM_MODELS", str(ROOT.parent / "models"))
 WEB = os.environ.get("FITTINGROOM_WEB") == "1"  # the browser UI is for quick testing; the phone app is the UI
