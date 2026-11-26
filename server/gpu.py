@@ -1,18 +1,31 @@
 """One GPU, one worker. The try-on model and the language model don't fit in 8 GB together,
 so the worker keeps whichever the next job needs and swaps when it must."""
+import atexit
 import base64
 import gc
 import io
 import json
 import os
 import queue
+import signal
 import subprocess
+import sys
 import threading
 import time
 import traceback
 import urllib.request
 
 LLM_PORT = int(os.environ.get("WARDROBE_LLM_PORT", "38711"))
+
+
+def _die_with_parent():
+    """Linux: have the kernel stop llama-server if this server dies, even on a hard kill, so the
+    language model never stays loaded on the GPU after FittingRoom has stopped. SIGKILL, because
+    llama-server catches SIGTERM for a graceful stop that doesn't always finish."""
+    import ctypes
+    ctypes.CDLL(None, use_errno=True).prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
+
+
 IDLE_UNLOAD = 600  # seconds before an idle model is let go, to free VRAM and power
 
 
@@ -28,6 +41,7 @@ class Worker:
         self.last_used = time.time()
         self._seq = 0
         self._lock = threading.Lock()
+        atexit.register(self._stop_llm)
         threading.Thread(target=self._run, daemon=True).start()
 
     # ---- queue ------------------------------------------------------------------------------
@@ -75,14 +89,18 @@ class Worker:
                     self.jobs.pop(k, None)
 
     # ---- models -----------------------------------------------------------------------------
-    def _unload(self):
-        if self.llm:
+    def _stop_llm(self):
+        if self.llm and self.llm.poll() is None:
             self.llm.terminate()
             try:
                 self.llm.wait(15)
             except subprocess.TimeoutExpired:
                 self.llm.kill()
-            self.llm = None
+                self.llm.wait()
+        self.llm = None
+
+    def _unload(self):
+        self._stop_llm()
         if self.tryon:
             import torch
             self.tryon = None
@@ -102,7 +120,8 @@ class Worker:
                  *(["--device", self.llama_device] if self.llama_device else []), "-ngl", "99", "--fit", "off", "-c", "8192", "-np", "1",
                  "-fa", "on", "--jinja", "--no-webui", "--host", "127.0.0.1", "--port", str(LLM_PORT),
                  "--reasoning-budget", "0"],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                preexec_fn=_die_with_parent if sys.platform.startswith("linux") else None)
             for _ in range(120):
                 try:
                     urllib.request.urlopen(f"http://127.0.0.1:{LLM_PORT}/health", timeout=1)

@@ -3,9 +3,11 @@ import hashlib
 import hmac
 import io
 import json
+import re
 import os
 import secrets
 import sqlite3
+import sys
 import threading
 import time
 from pathlib import Path
@@ -474,28 +476,69 @@ async def suggest(request: Request):
     def desc(i):
         return (f"#{i['id']} {i['name']} ({i['type']}; {', '.join(i['colours'])}; {i['pattern'] or ''}; "
                 f"{i['formality'] or ''}; {i['warmth'] or ''}; worn {i['worn']} times)")
-    opt = lambda ids: {"enum": ids + [0]} if ids else {"enum": [0]}
+    # Two outfit shapes, so the model can't pair a dress with a top (the reason would then talk
+    # about a top that isn't in the outfit). outer is optional in both.
+    outer = {"enum": by_slot("outer") + [0]}
+    why = {"type": "string", "maxLength": 400}
+    shapes = []
+    if by_slot("dress"):
+        shapes.append({"type": "object", "properties": {"why": why, "dress": {"enum": by_slot("dress")}, "outer": outer},
+                       "required": ["why", "dress", "outer"], "additionalProperties": False})
+    if by_slot("upper") and by_slot("lower"):
+        shapes.append({"type": "object", "properties": {"why": why, "upper": {"enum": by_slot("upper")},
+                                                        "lower": {"enum": by_slot("lower")}, "outer": outer},
+                       "required": ["why", "upper", "lower", "outer"], "additionalProperties": False})
+    if not shapes:
+        raise HTTPException(400, "Add a dress, or a top and some bottoms, first.")
+    want = min(3, len(by_slot("dress")) + len(by_slot("upper")) * len(by_slot("lower")))
     schema = {"type": "object", "properties": {
-        "outfits": {"type": "array", "minItems": 1, "maxItems": 3, "items": {"type": "object", "properties": {
-            "upper": opt(by_slot("upper")), "lower": opt(by_slot("lower")), "dress": opt(by_slot("dress")),
-            "outer": opt(by_slot("outer")), "why": {"type": "string", "maxLength": 400}},
-            "required": ["upper", "lower", "dress", "outer", "why"]}}}, "required": ["outfits"]}
-    prompt = ("You are a friendly stylist choosing outfits only from this wardrobe. Use 0 for an empty slot. "
-              "Write each reason as one or two short, complete sentences in plain British English, mentioning only the items in that outfit. An outfit is either a dress, or an upper with a lower; outer is optional. Give up to three different "
-              "outfits that suit the occasion and weather, match colours well, and favour things worn less.\n"
+        "outfits": {"type": "array", "minItems": want, "maxItems": 3, "items": {"anyOf": shapes}}},
+        "required": ["outfits"], "additionalProperties": False}
+    prompt = ("You are a friendly stylist choosing outfits only from this wardrobe. An outfit is either a dress, or "
+              "an upper with a lower; outer (a coat or jacket) is optional, 0 for none. Write each reason as one or two "
+              "short, complete sentences in plain British English, written before you pick that outfit's items, then pick exactly the items the reason describes. Mention only the items in that outfit, and never "
+              "suggest adding or layering anything else. Give up to three different outfits that suit the occasion "
+              "and weather, match colours well, and favour things worn less.\n"
               f"Occasion: {occasion or 'everyday'}\nWeather: {weather or 'unknown'}\nWardrobe:\n" +
               "\n".join(desc(i) for i in its))
+    known = {i["id"]: i for i in its}
+
+    def nouns(i):
+        """Words a reason would use for this item: its type and the last word of its name ('cardigan')."""
+        return {i["type"], i["name"].split()[-1].lower()} - {"other"}
+
+    def mentions_others(why, ids):
+        mine = set().union(*(nouns(known[i]) for i in ids))
+        why = why.lower()
+        return any(re.search(rf"\b{re.escape(n)}s?\b", why)
+                   for k, i in known.items() if k not in ids for n in nouns(i) - mine)
 
     def run(w, j):
-        r = w.chat([{"type": "text", "text": prompt}], schema, temperature=0.6)
-        out = []
-        for o in r["outfits"]:
-            ids = [o[s] for s in ("dress",) if o.get(s)] or [o[s] for s in ("lower", "upper") if o.get(s)]
-            if o.get("outer"):
-                ids.append(o["outer"])
-            if ids:
-                out.append({"items": ids, "why": o.get("why", "")})
-        return out
+        out, seen = [], set()
+        for attempt in range(3):  # the model sometimes writes about clothes it didn't pick; ask again
+            r = w.chat([{"type": "text", "text": prompt}], schema, temperature=0.6)
+            for o in r["outfits"]:
+                if o.get("dress"):
+                    ids = [o["dress"]]
+                elif o.get("upper") and o.get("lower"):
+                    ids = [o["lower"], o["upper"]]
+                else:
+                    continue
+                if o.get("outer"):
+                    ids.append(o["outer"])
+                why = o.get("why", "")
+                key = frozenset(ids)
+                # never show a reason that talks about clothes that aren't in the outfit
+                if key in seen or any(i not in known for i in ids):
+                    continue
+                if mentions_others(why, ids):
+                    print(f"suggest: dropped {ids}, reason names other clothes: {why!r}", file=sys.stderr, flush=True)
+                    continue
+                seen.add(key)
+                out.append({"items": ids, "why": why})
+            if len(out) >= want:
+                break
+        return out[:3]
     return {"job": worker.submit("suggest", run, priority=4)}
 
 
