@@ -30,3 +30,9 @@ kotlinx.serialization (Apache 2.0).
 | DensePose R_50_FPN_s1x (Facebook model zoo) | Apache 2.0 |
 | SCHP LIP and ATR checkpoints | MIT |
 | Qwen3.5 9B (GGUF build by lmstudio-community) | Apache 2.0 |
+
+## Screenshots
+
+The people and clothes in `docs/screenshots/` are not real: they were generated locally with
+Stable Diffusion XL (CreativeML Open RAIL++-M), then put through FittingRoom itself. They are not
+photos of anyone, and contain no stock or shop images.

@@ -4,6 +4,13 @@
 
 Photograph your clothes, then see yourself wearing any combination. Everything runs on your own computer, so your photos never go to anyone else's server.
 
+<p>
+  <img src="docs/screenshots/dress.png" width="180" alt="A striped top and jeans tried on over a photo, with the clothes rails below">
+  <img src="docs/screenshots/closet.png" width="180" alt="The closet: six cut-out clothes, each named with its colours">
+  <img src="docs/screenshots/looks.png" width="180" alt="Saved looks in the dark theme">
+  <img src="docs/screenshots/suggest.png" width="180" alt="Outfit suggestions for work in cold weather, in the dark theme">
+</p>
+
 > **Early access (0.x).** It works, but it's a first version. See the [known gaps](docs/guide.md#known-gaps).
 
 ## Features

@@ -29,5 +29,5 @@ Self-hosted virtual try-on. `server/`: headless Python GPU server (CatVTON try-o
 - CameraX uses a ViewPort and UseCaseGroup so the saved photo matches the on-screen view; the clothing outline relies on that.
 - `adb shell input text` into the passcode field can add an extra character on the emulator.
 - CatVTON-derived files in `server/engine/` are non-commercial only. The try-on engine has to be replaced before any commercial use.
-- Screenshots must use royalty-free people and clothes.
+- Screenshots must use royalty-free people and clothes. The current ones are SDXL-generated (see NOTICE.md), run through the app on a fresh `--data` folder.
 - Not yet tested on a real phone or with real clothes.
