@@ -4,3 +4,6 @@ __pycache__/
 /models/
 .venv/
 *.apk
+
+# local tools and working files, not part of the project
+/try-on-lab/
