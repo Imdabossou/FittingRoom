@@ -4,7 +4,7 @@
 # Older PyTorch than 2.10 can run code from a crafted model file (CVE-2026-24747), so don't go lower.
 accelerate==1.16.0
 diffusers==0.43.0
-transformers==5.23.0
+transformers==5.25.0
 safetensors==0.8.0
 huggingface-hub==2.4.0
 numpy==2.5.4
