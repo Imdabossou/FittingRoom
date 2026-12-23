@@ -83,7 +83,7 @@ fun LooksScreen(vm: AppViewModel, modifier: Modifier, openDress: () -> Unit) {
     viewing?.let { look ->
         BackHandler { viewing = null }
         var confirmDelete by remember(look.id) { mutableStateOf(false) }
-        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        Column(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             ServerImage(look.file, Modifier.weight(1f).fillMaxWidth(), ContentScale.Fit, "A look")
             Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton({
