@@ -82,10 +82,13 @@ fun LooksScreen(vm: AppViewModel, modifier: Modifier, openDress: () -> Unit) {
 
     viewing?.let { look ->
         BackHandler { viewing = null }
+        var confirmDelete by remember(look.id) { mutableStateOf(false) }
         Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             ServerImage(look.file, Modifier.weight(1f).fillMaxWidth(), ContentScale.Fit, "A look")
             Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton({ scope.launch { vm.deleteLook(look.id); viewing = null; reload++ } }, Modifier.height(52.dp)) { Text("Delete") }
+                OutlinedButton({
+                    if (confirmDelete) scope.launch { vm.deleteLook(look.id); viewing = null; reload++ } else confirmDelete = true
+                }, Modifier.height(52.dp)) { Text(if (confirmDelete) "Sure?" else "Delete") }
                 OutlinedButton({ scope.launch { vm.woreLook(look) } }, Modifier.weight(1f).height(52.dp)) { Text("I wore this") }
                 Button({ viewing = null }, Modifier.height(52.dp)) { Text("Close") }
             }

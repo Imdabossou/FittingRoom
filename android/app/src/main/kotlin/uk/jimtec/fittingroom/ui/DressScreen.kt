@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -59,10 +60,14 @@ fun DressScreen(vm: AppViewModel, modifier: Modifier, openCloset: () -> Unit, ad
             if (photo == null) {
                 Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Add a photo of yourself", style = MaterialTheme.typography.titleLarge)
-                    Text("Full length, facing the camera, in fitted clothes. It stays on your server.",
-                        textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Button(addPhoto) { Text("Add a photo") }
+                    if (!vm.loaded) CircularProgressIndicator()
+                    else if (vm.offline) Offline(vm)
+                    else {
+                        Text("Add a photo of yourself", style = MaterialTheme.typography.titleLarge)
+                        Text("Full length, facing the camera, in fitted clothes. It stays on your server.",
+                            textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Button(addPhoto) { Text("Add a photo") }
+                    }
                 }
             } else {
                 val shown = vm.look?.takeIf { !vm.showOriginal }?.file ?: photo.file
@@ -99,7 +104,7 @@ fun DressScreen(vm: AppViewModel, modifier: Modifier, openCloset: () -> Unit, ad
 
         // ---- rails ------------------------------------------------------------------------------
         if (tryable.isEmpty()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (vm.loaded && !vm.offline) Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Your rails are empty. Add clothes in Closet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedButton(openCloset) { Text("Go to Closet") }
             }

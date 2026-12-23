@@ -77,8 +77,9 @@ fun SuggestSheet(vm: AppViewModel, close: () -> Unit) {
                 {
                     working = true; status = "Thinking about it…"
                     scope.launch {
-                        results = vm.suggest(occasion ?: "", weather ?: "") { status = it }
-                        status = if (results.isEmpty()) "No outfit fitted. Try another occasion." else "Pick one to put it on the rails."
+                        var failed: String? = null
+                        results = vm.suggest(occasion ?: "", weather ?: "", onWait = { status = it }, onError = { failed = it }) ?: emptyList()
+                        status = failed ?: if (results.isEmpty()) "No outfit fitted. Try another occasion." else "Pick one to put it on the rails."
                         working = false
                     }
                 },

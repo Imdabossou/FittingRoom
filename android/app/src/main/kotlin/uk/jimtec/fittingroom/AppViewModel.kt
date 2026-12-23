@@ -7,7 +7,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job as CoJob
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
@@ -26,6 +28,8 @@ import uk.jimtec.fittingroom.data.Preview
 import uk.jimtec.fittingroom.data.Store
 import uk.jimtec.fittingroom.data.json
 import uk.jimtec.fittingroom.data.normaliseAddress
+import uk.jimtec.fittingroom.ui.Captured
+import uk.jimtec.fittingroom.ui.Overlay
 
 /** A render in progress, shown over the mirror. */
 data class Busy(val stage: String, val progress: Float, val ahead: Int = 0)
@@ -39,7 +43,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     var items by mutableStateOf<List<Item>>(emptyList()); private set
     var photos by mutableStateOf<List<Photo>>(emptyList()); private set
-    var loading by mutableStateOf(false); private set
+    /** False until the first answer (or failure), so an empty closet isn't announced before it has loaded. */
+    var loaded by mutableStateOf(false); private set
+    var offline by mutableStateOf(false); private set
+
+    // the camera and the photo it just took live here so that turning the phone doesn't lose them
+    var overlay by mutableStateOf<Overlay?>(null)
+    var captured by mutableStateOf<Captured?>(null)
 
     // Dress screen
     var photoId by mutableIntStateOf(store.photo); private set
@@ -57,7 +67,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val s = store.server; val fp = store.fingerprint
         if (s != null && fp != null) {
             api = Api(s, fp) { store.token }
-            if (store.token != null) { signedIn = true; refresh() }
+            signedIn = store.token != null
         }
     }
 
@@ -68,6 +78,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun inspect(address: String): String = Api.inspect(normalise(address)).second
 
+    /** The fingerprint already trusted for this address, if there is one. */
+    fun knownFingerprint(address: String) = store.fingerprint?.takeIf { store.server == normalise(address) }
+
     /** After the person has checked the fingerprint. */
     suspend fun connect(address: String, fingerprint: String, passcode: String) {
         val base = normalise(address)
@@ -76,28 +89,38 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         store.server = base; store.fingerprint = fingerprint; store.token = tok
         api = Api(base, fingerprint) { store.token }
         signedIn = true
-        refresh()
     }
 
     fun signOut() {
+        viewModelScope.coroutineContext.cancelChildren()
         store.forgetServer()
         api = null; signedIn = false; items = emptyList(); photos = emptyList(); look = null
+        busy = null; why = null; loaded = false; offline = false; captured = null; overlay = null
         photoId = 0; pick = emptyMap()
     }
 
-    private suspend fun <T> guarded(block: suspend (Api) -> T): T? {
+    private suspend fun <T> guarded(onError: (String) -> Unit = ::say, block: suspend (Api) -> T): T? {
         val a = api ?: return null
-        return try { block(a) } catch (e: ApiException) {
-            if (e.status == 401) { signedIn = false; store.token = null; say("Sign in again.") } else say(e.message ?: "That didn't work.")
+        return try { block(a).also { offline = false } } catch (e: CancellationException) {
+            throw e // not a failure: a newer choice replaced this one, or its screen closed
+        } catch (e: ApiException) {
+            if (e.status == 401) { signedIn = false; store.token = null; say("Sign in again.") } else onError(e.message ?: "That didn't work.")
             null
         } catch (e: Exception) {
-            say("Can't reach the server: ${e.message ?: e.javaClass.simpleName}")
+            offline = true
+            onError("Can't reach the server: ${e.message ?: e.javaClass.simpleName}")
             null
         }
     }
 
-    fun refresh() = viewModelScope.launch {
-        loading = true
+    private var refreshJob: CoJob? = null
+    /** Runs whenever the app comes to the front: others in the house may have changed things. */
+    fun refresh() {
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch { load(); loaded = true }
+    }
+
+    private suspend fun load() {
         guarded { a ->
             items = a.items(); photos = a.photos()
             if (photos.none { it.id == photoId }) choosePhoto(photos.firstOrNull()?.id ?: 0)
@@ -105,7 +128,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             pick = pick.filterValues { it in tryable }
             showLatest()
         }
-        loading = false
     }
 
     // ---- dress ------------------------------------------------------------------------------
@@ -137,17 +159,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         latestJob = viewModelScope.launch {
             val ids = picked()
             val l = if (photoId != 0 && ids.isNotEmpty()) guarded { it.latestLook(photoId, ids) } else null
-            look = l; showOriginal = false
+            if (l?.id != look?.id) showOriginal = false
+            look = l
         }
     }
 
     /** seed == null: newest render or a first one. A seed asks for another version. */
     fun tryOn(seed: Int? = null) = viewModelScope.launch {
-        val ids = picked()
-        if (photoId == 0 || ids.isEmpty() || busy != null) return@launch
+        val ids = picked(); val photo = photoId
+        if (photo == 0 || ids.isEmpty() || busy != null) return@launch
         busy = Busy("Starting", 0f); why = null
         guarded { a ->
-            val (done, job) = a.tryOn(photoId, ids, seed)
+            val (done, job) = a.tryOn(photo, ids, seed)
             val result = done ?: a.wait(job!!) { j ->
                 busy = Busy(
                     if (j.state == "queued" && (j.ahead ?: 0) > 0) "Waiting for ${j.ahead} other job${if (j.ahead == 1) "" else "s"}"
@@ -155,7 +178,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     j.progress.toFloat(), j.ahead ?: 0,
                 )
             }.result?.let { json.decodeFromJsonElement(Look.serializer(), it) }
-            if (ids == picked()) { look = result; showOriginal = false } else showLatest()
+            // only show it if neither the outfit nor the photo was changed while it rendered
+            if (ids == picked() && photo == photoId) { latestJob?.cancel(); look = result; showOriginal = false } else showLatest()
         }
         busy = null
     }
@@ -163,23 +187,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleSaved() = viewModelScope.launch {
         val l = look ?: return@launch
         guarded { it.saveLook(l.id, l.saved == 0) }?.let {
-            look = l.copy(saved = if (l.saved == 0) 1 else 0)
+            if (look?.id == l.id) look = l.copy(saved = if (l.saved == 0) 1 else 0)
             say(if (l.saved == 0) "Saved to Looks." else "Removed from Looks.")
         }
     }
 
     // ---- looks ------------------------------------------------------------------------------
-    suspend fun looks(saved: Boolean): List<Look> = guarded { it.looks(saved) } ?: emptyList()
-    suspend fun deleteLook(id: Int) { guarded { it.deleteLook(id) }; if (look?.id == id) look = null }
+    suspend fun looks(saved: Boolean): List<Look>? = guarded { it.looks(saved) }
+    suspend fun deleteLook(id: Int) { guarded { it.deleteLook(id) } ?: return; if (look?.id == id) showLatest() }
     suspend fun woreLook(l: Look) {
         val ids = json.decodeFromString(ListSerializer(Int.serializer()), l.items)
-        guarded { a -> ids.forEach { a.editItem(it, worn = true) } }
+        guarded { a ->
+            for (id in ids) try { a.editItem(id, worn = true) } catch (e: ApiException) {
+                if (e.status != 404) throw e // 404: that item has been deleted since
+            }
+            items = a.items()
+        } ?: return
         say("Noted. Suggestions will favour things you wear less.")
     }
 
     // ---- photos of you ------------------------------------------------------------------------
     fun addPhoto(bytes: ByteArray) = viewModelScope.launch {
         say("Checking the photo…")
+        refreshJob?.join() // coming back from the gallery started one, and its older list must not land last
         guarded { a ->
             val job = a.addPhoto(bytes)
             photos = a.photos()
@@ -196,36 +226,54 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---- clothes ----------------------------------------------------------------------------
-    suspend fun preview(bytes: ByteArray, guide: List<Float>?): Preview? = guarded { it.previewItem(bytes, guide) }
+    suspend fun preview(bytes: ByteArray, guide: List<Float>?, onError: (String) -> Unit): Preview? =
+        guarded(onError) { it.previewItem(bytes, guide) }
 
     fun addItem(kind: String, p: Preview) = viewModelScope.launch {
         guarded { a ->
             val job = a.addItem(kind, p)
             items = a.items()
             say("Added. Naming it…")
-            val t = a.wait(job)
-            items = a.items()
-            val name = (t.result as? JsonObject)?.get("name")?.jsonPrimitive?.content
-            if (name != null) say("Named it: $name")
+            waitForName(a, job)
         }
     }
 
-    fun editItem(id: Int, name: String, slot: String) = viewModelScope.launch {
-        guarded { a -> a.editItem(id, name = name, slot = slot); items = a.items() }
+    fun nameAgain(id: Int) = viewModelScope.launch {
+        guarded { a ->
+            val job = a.retag(id)
+            items = a.items()
+            waitForName(a, job)
+        }
+    }
+
+    private suspend fun waitForName(a: Api, job: String) {
+        val t = try { a.wait(job) } catch (e: ApiException) { items = a.items(); throw e }
+        items = a.items()
+        val name = (t.result as? JsonObject)?.get("name")?.jsonPrimitive?.content
+        if (name != null) say("Named it: $name")
+    }
+
+    /** name: null if it wasn't changed, so a name the server gave it meanwhile stays. */
+    fun editItem(id: Int, name: String?, slot: String) = viewModelScope.launch {
+        guarded { a -> a.editItem(id, name = name, slot = slot); items = a.items() } ?: return@launch
+        if (pick.any { it.value == id && it.key != slot }) { // it moved to another rail
+            pick = pick.filterValues { it != id }; store.pick = pick
+        }
         say("Saved.")
+        showLatest()
     }
 
     fun deleteItem(id: Int) = viewModelScope.launch {
-        guarded { a -> a.deleteItem(id); items = a.items() }
+        guarded { a -> a.deleteItem(id); items = a.items() } ?: return@launch
         pick = pick.filterValues { it != id }; store.pick = pick
         say("Deleted.")
         showLatest()
     }
 
-    suspend fun suggest(occasion: String, weather: String, onWait: (String) -> Unit): List<Outfit> =
-        guarded { a ->
+    suspend fun suggest(occasion: String, weather: String, onWait: (String) -> Unit, onError: (String) -> Unit): List<Outfit>? =
+        guarded(onError) { a ->
             val job = a.suggest(occasion, weather)
-            val r = a.wait(job) { j -> if (j.state == "queued" && (j.ahead ?: 0) > 0) onWait("Waiting for ${j.ahead} other job(s).") }
+            val r = a.wait(job) { j -> if (j.state == "queued" && (j.ahead ?: 0) > 0) onWait("Waiting for ${j.ahead} other job${if (j.ahead == 1) "" else "s"}.") }
             r.result?.let { json.decodeFromJsonElement(ListSerializer(Outfit.serializer()), it) } ?: emptyList()
-        } ?: emptyList()
+        }
 }

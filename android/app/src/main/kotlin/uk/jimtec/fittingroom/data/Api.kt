@@ -120,6 +120,9 @@ class Api(val base: String, fingerprint: String, private val token: () -> String
         }
         call("/api/items/$id", "PATCH", body.body())
     }
+    /** Names an item again. Returns the job. */
+    suspend fun retag(id: Int): String =
+        json.parseToJsonElement(call("/api/items/$id/retag", "POST", ByteArray(0).toRequestBody())).jsonObject["job"]!!.jsonPrimitive.content
     suspend fun deleteItem(id: Int) { call("/api/items/$id", "DELETE") }
 
     suspend fun suggest(occasion: String, weather: String): String {
@@ -127,10 +130,16 @@ class Api(val base: String, fingerprint: String, private val token: () -> String
         return json.parseToJsonElement(call("/api/suggest", "POST", body.body())).jsonObject["job"]!!.jsonPrimitive.content
     }
 
-    /** Polls a job until it ends. */
+    /** Polls a job until it ends. The server carries on whatever the phone does, so a few lost polls (Wi-Fi asleep) are fine. */
     suspend fun wait(id: String, onTick: (Job) -> Unit = {}): Job {
+        var lost = 0
         while (true) {
-            val j = job(id)
+            val j = try { job(id) } catch (e: ApiException) { throw e } catch (e: IOException) {
+                if (++lost > 10) throw e
+                delay(3000)
+                continue
+            }
+            lost = 0
             onTick(j)
             when (j.state) {
                 "done" -> return j

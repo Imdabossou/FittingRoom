@@ -76,10 +76,11 @@ fun ClosetScreen(vm: AppViewModel, modifier: Modifier, capture: (String, String)
                     items(filters) { (k, n) -> FilterChip(filter == k, { filter = k }, { Text(n) }) }
                 }
             }
-            if (list.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+            if (list.isEmpty() && vm.loaded) item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(Modifier.padding(vertical = 32.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(if (vm.items.isEmpty()) "Your closet is empty" else "Nothing here yet", style = MaterialTheme.typography.titleMedium)
-                    Text("Lay an item flat on a plain sheet or floor and take a photo from above. The server cuts it out and names it.",
+                    if (vm.offline && vm.items.isEmpty()) Offline(vm)
+                    else Text(if (vm.items.isEmpty()) "Your closet is empty" else "Nothing here yet", style = MaterialTheme.typography.titleMedium)
+                    if (!vm.offline) Text("Lay an item flat on a plain sheet or floor and take a photo from above. The server cuts it out and names it.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -88,9 +89,9 @@ fun ClosetScreen(vm: AppViewModel, modifier: Modifier, capture: (String, String)
                     Box(Modifier.fillMaxWidth().aspectRatio(0.75f).clip(RoundedCornerShape(12.dp)).background(Color.White)
                         .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))) {
                         ServerImage(item.file_cut, Modifier.fillMaxSize().padding(6.dp), description = item.name)
-                        if (item.tagged == 0) Surface(Modifier.align(Alignment.BottomStart).padding(6.dp), shape = RoundedCornerShape(50),
+                        if (item.tagged != 1) Surface(Modifier.align(Alignment.BottomStart).padding(6.dp), shape = RoundedCornerShape(50),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                            Text("Naming…", Modifier.padding(8.dp, 2.dp), style = MaterialTheme.typography.labelSmall)
+                            Text(if (item.tagged == 0) "Naming…" else "Not named", Modifier.padding(8.dp, 2.dp), style = MaterialTheme.typography.labelSmall)
                         }
                     }
                     Text(item.name, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -144,6 +145,10 @@ private fun ItemSheet(vm: AppViewModel, item: Item, close: () -> Unit) {
                 "Worn ${plural(item.worn, "time")}",
             ).map { it.replaceFirstChar(Char::uppercase) }
             Text(details.joinToString(". ") + ".", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (item.tagged == 2) Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("The server couldn't name this one.", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                OutlinedButton({ vm.nameAgain(item.id); close() }) { Text("Try again") }
+            }
             OutlinedTextField(name, { name = it.take(40) }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true)
             Text("Goes on the rail for", style = MaterialTheme.typography.labelLarge)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -152,7 +157,7 @@ private fun ItemSheet(vm: AppViewModel, item: Item, close: () -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedButton({ if (confirmDelete) { vm.deleteItem(item.id); close() } else confirmDelete = true },
                     Modifier.weight(1f).height(52.dp)) { Text(if (confirmDelete) "Tap again to delete" else "Delete", maxLines = 1) }
-                Button({ vm.editItem(item.id, name.trim().ifBlank { item.name }, slot); close() }, Modifier.weight(1f).height(52.dp)) { Text("Save") }
+                Button({ vm.editItem(item.id, name.trim().takeIf { it.isNotEmpty() && it != item.name }, slot); close() }, Modifier.weight(1f).height(52.dp)) { Text("Save") }
             }
         }
     }
@@ -165,8 +170,8 @@ private fun CutoutSheet(vm: AppViewModel, c: Captured, retake: () -> Unit, close
     var preview by remember(c) { mutableStateOf<Preview?>(null) }
     var failed by remember(c) { mutableStateOf<String?>(null) }
     LaunchedEffect(c) {
-        val p = vm.preview(c.shot.bytes, c.shot.guide)
-        if (p == null) failed = "Couldn't reach the server."
+        val p = vm.preview(c.shot.bytes, c.shot.guide) { failed = it }
+        if (p == null) { if (failed == null) failed = "Couldn't cut it out." }
         else if (p.cut == null) failed = p.problem ?: "Couldn't find the item in that photo."
         else preview = p
     }

@@ -61,11 +61,14 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import uk.jimtec.fittingroom.data.readPicture
 
 enum class CameraMode { Item, Person }
 
 /** A photo, and where the outline was in it (fractions), when it came from the live camera. */
 class Shot(val bytes: ByteArray, val guide: List<Float>?)
+
+private const val NO_CAMERA = "The camera didn't open. You can choose a photo from the gallery instead."
 
 private fun guideFor(mode: CameraMode) =
     if (mode == CameraMode.Person) listOf(0.14f, 0.03f, 0.86f, 0.97f) else listOf(0.08f, 0.10f, 0.92f, 0.90f)
@@ -78,10 +81,17 @@ fun CameraScreen(mode: CameraMode, kind: String, label: String, onDone: (Shot?) 
     var granted by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
     }
+    var problem by remember { mutableStateOf<String?>(null) }
+    var reading by remember { mutableStateOf(false) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
     LaunchedEffect(Unit) { if (!granted) ask.launch(Manifest.permission.CAMERA) }
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
-        if (uri != null) ctx.contentResolver.openInputStream(uri)?.use { onDone(Shot(it.readBytes(), null)) }
+        if (uri != null) scope.launch {
+            problem = null; reading = true
+            val bytes = readPicture(ctx, uri)
+            reading = false
+            if (bytes != null) onDone(Shot(bytes, null)) else problem = "That picture couldn't be opened. Try another one."
+        }
     }
     BackHandler { onDone(null) }
     // the camera screen is always black, so its status bar icons must be light whatever the theme
@@ -106,24 +116,35 @@ fun CameraScreen(mode: CameraMode, kind: String, label: String, onDone: (Shot?) 
     // and the outline's position in the photo is the same as on screen.
     DisposableEffect(granted, front) {
         var provider: ProcessCameraProvider? = null
+        var gone = false // closed before the camera was ready: opening it now would leave it running
         if (granted) {
             val future = ProcessCameraProvider.getInstance(ctx)
             future.addListener({
-                provider = future.get()
+                if (gone) return@addListener
+                val p = runCatching { future.get() }.getOrNull()
+                if (p == null) { problem = NO_CAMERA; return@addListener }
+                provider = p
                 previewView.post {
+                    if (gone) return@post
                     val vp = previewView.viewPort ?: return@post
                     val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
                     val group = UseCaseGroup.Builder().setViewPort(vp).addUseCase(preview).addUseCase(capture).build()
-                    val sel = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
-                    runCatching { provider?.unbindAll(); provider?.bindToLifecycle(owner, sel, group) }
+                    val sides = listOf(CameraSelector.DEFAULT_BACK_CAMERA, CameraSelector.DEFAULT_FRONT_CAMERA)
+                    val want = sides[if (front) 1 else 0]
+                    runCatching {
+                        p.unbindAll()
+                        p.bindToLifecycle(owner, if (p.hasCamera(want)) want else sides.first { it != want }, group)
+                    }.onSuccess { problem = null }.onFailure { problem = NO_CAMERA }
                 }
             }, ContextCompat.getMainExecutor(ctx))
         }
-        onDispose { provider?.unbindAll() }
+        onDispose { gone = true; provider?.unbindAll() }
     }
 
+    var open by remember { mutableStateOf(true) }
+    DisposableEffect(Unit) { onDispose { open = false } }
     fun shoot() = scope.launch {
-        shooting = true
+        shooting = true; problem = null
         for (n in timer downTo 1) { countdown = n; delay(1000) }
         countdown = 0
         val file = File(ctx.cacheDir, "shot.jpg")
@@ -131,9 +152,11 @@ fun CameraScreen(mode: CameraMode, kind: String, label: String, onDone: (Shot?) 
         capture.takePicture(opts, ContextCompat.getMainExecutor(ctx), object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(r: ImageCapture.OutputFileResults) {
                 val bytes = file.readBytes(); file.delete()
-                onDone(Shot(bytes, if (mode == CameraMode.Person) null else guide))
+                if (open) onDone(Shot(bytes, if (mode == CameraMode.Person) null else guide))
             }
-            override fun onError(e: ImageCaptureException) { shooting = false }
+            override fun onError(e: ImageCaptureException) {
+                file.delete(); shooting = false; problem = "The photo didn't come out. Try again."
+            }
         })
     }
 
@@ -166,12 +189,17 @@ fun CameraScreen(mode: CameraMode, kind: String, label: String, onDone: (Shot?) 
                     drawPath(shapeIn(kind, r), Color.White, style = Stroke(width = 2.5.dp.toPx(),
                         pathEffect = PathEffect.dashPathEffect(floatArrayOf(9.dp.toPx(), 7.dp.toPx()))))
                 }
+                val note = if (reading) "Opening the picture…" else problem
+                note?.let {
+                    Text(it, Modifier.align(Alignment.Center).padding(24.dp).background(Color.Black.copy(alpha = 0.7f)).padding(12.dp), color = Color.White)
+                }
                 if (countdown > 0) Text("$countdown", Modifier.align(Alignment.Center), color = Color.White,
                     fontSize = 96.sp, fontWeight = FontWeight.Bold)
             } else {
                 Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("The camera needs permission. You can choose a photo instead.", color = Color.White)
+                    (if (reading) "Opening the picture…" else problem)?.let { Text(it, color = Color.White) }
                     Button({ ask.launch(Manifest.permission.CAMERA) }) { Text("Allow camera") }
                 }
             }
@@ -182,7 +210,7 @@ fun CameraScreen(mode: CameraMode, kind: String, label: String, onDone: (Shot?) 
                 Modifier.size(76.dp).border(4.dp, Color.White, CircleShape).padding(8.dp)
                     .background(if (shooting) Color.White else Color.White.copy(alpha = 0.2f), CircleShape)
                     .semantics { contentDescription = "Take photo" }
-                    .then(if (granted && !shooting) Modifier.clickableNoRipple { shoot() } else Modifier),
+                    .then(if (granted && !shooting && !reading) Modifier.clickableNoRipple { shoot() } else Modifier),
             )
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
                 TextButton({ front = !front }) { Text("Flip", color = Color.White) }

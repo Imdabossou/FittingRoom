@@ -27,11 +27,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LifecycleStartEffect
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import java.io.File
 import uk.jimtec.fittingroom.AppViewModel
 
 val LocalImages = staticCompositionLocalOf<Pair<ImageLoader, (String) -> String>?> { null }
@@ -64,11 +66,12 @@ fun FittingRoomApp(vm: AppViewModel) {
     val api = vm.api ?: return
     val ctx = LocalContext.current
     val loader = remember(api) {
-        ImageLoader.Builder(ctx).components { add(OkHttpNetworkFetcherFactory(callFactory = { api.client })) }.build()
+        // pictures are kept in memory only: photos stay on the server, not in this phone's storage
+        File(ctx.cacheDir, "coil3_disk_cache").deleteRecursively() // left by versions up to 0.1.2
+        ImageLoader.Builder(ctx).diskCache { null }.components { add(OkHttpNetworkFetcherFactory(callFactory = { api.client })) }.build()
     }
     var tab by rememberSaveable { mutableStateOf("dress") }
-    var overlay by remember { mutableStateOf<Overlay?>(null) }
-    var captured by remember { mutableStateOf<Captured?>(null) }
+    LifecycleStartEffect(api) { vm.refresh(); onStopOrDispose {} }
 
     CompositionLocalProvider(LocalImages provides (loader to api::imageUrl)) {
         Box(Modifier.fillMaxSize()) {
@@ -94,21 +97,21 @@ fun FittingRoomApp(vm: AppViewModel) {
                 val m = Modifier.padding(pad)
                 when (tab) {
                     "dress" -> DressScreen(vm, m, openCloset = { tab = "closet" }, addPhoto = {
-                        overlay = Overlay.Camera(CameraMode.Person, "person", "you")
+                        vm.overlay = Overlay.Camera(CameraMode.Person, "person", "you")
                     })
-                    "closet" -> ClosetScreen(vm, m, capture = { kind, label -> overlay = Overlay.Camera(CameraMode.Item, kind, label) },
-                        captured = captured, clearCaptured = { captured = null })
+                    "closet" -> ClosetScreen(vm, m, capture = { kind, label -> vm.overlay = Overlay.Camera(CameraMode.Item, kind, label) },
+                        captured = vm.captured, clearCaptured = { vm.captured = null })
                     "looks" -> LooksScreen(vm, m, openDress = { tab = "dress" })
-                    else -> MeScreen(vm, m, addPhoto = { overlay = Overlay.Camera(CameraMode.Person, "person", "you") })
+                    else -> MeScreen(vm, m, addPhoto = { vm.overlay = Overlay.Camera(CameraMode.Person, "person", "you") })
                 }
             }
-            when (val o = overlay) {
+            when (val o = vm.overlay) {
                 is Overlay.Camera -> CameraScreen(o.mode, o.kind, o.label,
                     onDone = { shot ->
-                        overlay = null
+                        vm.overlay = null
                         if (shot != null) {
                             if (o.mode == CameraMode.Person) vm.addPhoto(shot.bytes)
-                            else { captured = Captured(o.kind, o.label, shot); tab = "closet" }
+                            else { vm.captured = Captured(o.kind, o.label, shot); tab = "closet" }
                         }
                     })
                 null -> {}

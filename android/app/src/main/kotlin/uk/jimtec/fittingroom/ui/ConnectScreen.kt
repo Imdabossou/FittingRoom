@@ -21,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -29,6 +30,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import uk.jimtec.fittingroom.AppViewModel
 
@@ -38,7 +40,7 @@ fun ConnectScreen(vm: AppViewModel, modifier: Modifier) {
     var passcode by rememberSaveable { mutableStateOf("") }
     var fingerprint by rememberSaveable { mutableStateOf<String?>(null) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
-    var working by rememberSaveable { mutableStateOf(false) }
+    var working by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     Column(modifier.fillMaxSize().imePadding().padding(horizontal = 20.dp)) {
@@ -56,7 +58,10 @@ fun ConnectScreen(vm: AppViewModel, modifier: Modifier) {
             fingerprint?.let { fp ->
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Check the fingerprint", style = MaterialTheme.typography.titleMedium)
+                        val changed = vm.knownFingerprint(address) != null
+                        Text(if (changed) "This server's fingerprint has changed" else "Check the fingerprint", style = MaterialTheme.typography.titleMedium)
+                        if (changed) Text("It isn't the one you trusted before. That's expected if you set the server up again; otherwise something else may be answering at this address.",
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
                         Text("Only continue if this matches the fingerprint your server printed. The app will then trust this server and nothing else at this address.",
                             style = MaterialTheme.typography.bodyMedium)
                         Text(fp, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
@@ -76,8 +81,14 @@ fun ConnectScreen(vm: AppViewModel, modifier: Modifier) {
                     scope.launch {
                         try {
                             val fp = fingerprint
-                            if (fp == null) fingerprint = vm.inspect(address)
-                            else vm.connect(address, fp, passcode)
+                            if (fp == null) {
+                                val seen = vm.inspect(address)
+                                // signing in again to a server already checked: no need to compare it twice
+                                if (seen.equals(vm.knownFingerprint(address), ignoreCase = true)) vm.connect(address, seen, passcode)
+                                else fingerprint = seen
+                            } else vm.connect(address, fp, passcode)
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (e: Exception) {
                             error = e.message ?: "Couldn't connect."
                         }

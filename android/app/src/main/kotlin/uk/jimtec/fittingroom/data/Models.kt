@@ -16,6 +16,7 @@ data class Item(
     val seasons: List<String> = emptyList(),
     val file_cut: String = "",
     val file_white: String = "",
+    /** 0: waiting to be named, 1: named, 2: naming failed. */
     val tagged: Int = 0,
     val worn: Int = 0,
     val tryable: Boolean = false,
