@@ -84,7 +84,8 @@ def main():
     app.resume()
 
     import uvicorn
-    uvicorn.run(app.app, host=a.host, port=a.port, ssl_keyfile=str(key), ssl_certfile=str(cert), log_level="warning")
+    uvicorn.run(app.app, host=a.host, port=a.port, ssl_keyfile=str(key), ssl_certfile=str(cert), log_level="warning",
+                timeout_graceful_shutdown=3)  # or a phone's idle connection holds up stopping for 30 seconds
 
 
 if __name__ == "__main__":
