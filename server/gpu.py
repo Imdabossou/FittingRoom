@@ -7,6 +7,7 @@ import io
 import json
 import os
 import queue
+import shutil
 import signal
 import subprocess
 import sys
@@ -15,7 +16,11 @@ import time
 import traceback
 import urllib.request
 
-LLM_PORT = int(os.environ.get("WARDROBE_LLM_PORT", "38711"))
+LLM_PORT = int(os.environ.get("FITTINGROOM_LLM_PORT", "38711"))
+
+
+class JobError(Exception):
+    """A job failure whose message is meant for the person using the app."""
 
 
 def _die_with_parent():
@@ -35,6 +40,7 @@ class Worker:
         self.llama_device = llama_device
         self.q = queue.PriorityQueue()
         self.jobs = {}
+        self.order = {}  # job id -> place in the queue, while it waits
         self.resident = None  # "vton" | "llm" | None
         self.tryon = None
         self.llm = None
@@ -45,48 +51,75 @@ class Worker:
         threading.Thread(target=self._run, daemon=True).start()
 
     # ---- queue ------------------------------------------------------------------------------
-    def submit(self, kind, fn, priority=5, job_id=None):
+    def submit(self, kind, fn, priority=5, failed=None):
+        """failed() runs if the job doesn't finish, also when its model couldn't be loaded."""
         with self._lock:
             self._seq += 1
-            jid = job_id or f"j{int(time.time())}{self._seq}"
+            jid = f"j{int(time.time())}{self._seq}"
             self.jobs[jid] = {"id": jid, "kind": kind, "state": "queued", "progress": 0.0, "stage": "Waiting"}
-            self.q.put((priority, self._seq, jid, kind, fn))
+            self.order[jid] = (priority, self._seq)
+            self.q.put((priority, self._seq, jid, kind, fn, failed))
         return jid
 
     def job(self, jid):
-        j = self.jobs.get(jid)
-        if j and j["state"] == "queued":
-            j["ahead"] = sum(1 for o in self.jobs.values() if o["state"] in ("queued", "running")) - 1
-        return j
+        """A copy of the job's state, with how many jobs run before it while it waits."""
+        with self._lock:
+            j = self.jobs.get(jid)
+            if not j:
+                return None
+            j = dict(j)
+            if j["state"] == "queued":
+                j["ahead"] = (sum(1 for o in self.order.values() if o < self.order[jid])
+                              + sum(1 for o in self.jobs.values() if o["state"] == "running"))
+            return j
 
     def _run(self):
         while True:
             try:
-                pri, seq, jid, kind, fn = self.q.get(timeout=30)
+                _, _, jid, kind, fn, failed = self.q.get(timeout=30)
             except queue.Empty:
-                if self.resident and time.time() - self.last_used > IDLE_UNLOAD:
+                if (self.resident or self.llm or self.tryon) and time.time() - self.last_used > IDLE_UNLOAD:
                     self._unload()
                 continue
-            j = self.jobs[jid]
-            j["state"] = "running"
+            with self._lock:
+                j = self.jobs[jid]
+                self.order.pop(jid)
+                j["state"] = "running"
+            out_of_memory = False
             try:
                 need = "llm" if kind in ("tag", "suggest") else "vton"
-                if self.resident != need:
+                if self.resident != need or need == "llm" and self.llm and self.llm.poll() is not None:
                     j["stage"] = "Loading the model"
                     self._load(need)
                 j["stage"] = "Working"
                 j["result"] = fn(self, j)
-                j["state"] = "done"
                 j["progress"] = 1.0
+                j["state"] = "done"
             except Exception as e:  # keep the worker alive whatever a job does
                 traceback.print_exc()
+                self._safely(failed)
+                out_of_memory = type(e).__name__ == "OutOfMemoryError"
+                j["error"] = (str(e) if isinstance(e, JobError) else
+                              "The server's GPU ran out of memory. Close other programs using it and try again." if out_of_memory
+                              else "Something went wrong on the server. Its log has the details.")
                 j["state"] = "error"
-                j["error"] = str(e) or e.__class__.__name__
+            if out_of_memory:
+                self._safely(self._unload)
             self.last_used = time.time()
             # forget old finished jobs
-            if len(self.jobs) > 300:
-                for k in [k for k, v in self.jobs.items() if v["state"] in ("done", "error")][:100]:
-                    self.jobs.pop(k, None)
+            with self._lock:
+                if len(self.jobs) > 300:
+                    for k in [k for k, v in self.jobs.items() if v["state"] in ("done", "error")][:100]:
+                        self.jobs.pop(k, None)
+
+    @staticmethod
+    def _safely(fn):
+        """Clean-up after a failed job: if that fails too, the worker thread must still go on."""
+        try:
+            if fn:
+                fn()
+        except Exception:
+            traceback.print_exc()
 
     # ---- models -----------------------------------------------------------------------------
     def _stop_llm(self):
@@ -101,11 +134,10 @@ class Worker:
 
     def _unload(self):
         self._stop_llm()
-        if self.tryon:
-            import torch
-            self.tryon = None
+        self.tryon = None
+        if "torch" in sys.modules:  # also clears up after a try-on model that failed halfway through loading
             gc.collect()
-            torch.cuda.empty_cache()
+            sys.modules["torch"].cuda.empty_cache()
         self.resident = None
 
     def _load(self, which):
@@ -115,6 +147,8 @@ class Worker:
             self.tryon = TryOn(self.models)
         else:
             m = self.models
+            if not shutil.which("llama-server"):
+                raise JobError("The server can't find llama-server, so it can't name clothes or suggest outfits.")
             self.llm = subprocess.Popen(
                 ["llama-server", "-m", f"{m}/qwen.gguf", "--mmproj", f"{m}/mmproj-Qwen3.5-9B-BF16.gguf",
                  *(["--device", self.llama_device] if self.llama_device else []), "-ngl", "99", "--fit", "off", "-c", "8192", "-np", "1",
@@ -128,16 +162,16 @@ class Worker:
                     break
                 except Exception:
                     if self.llm.poll() is not None:
-                        raise RuntimeError("the language model failed to start")
+                        raise JobError("The language model failed to start.")
                     time.sleep(0.5)
             else:
-                raise RuntimeError("the language model took too long to start")
+                raise JobError("The language model took too long to start.")
         self.resident = which
 
-    def chat(self, content, schema, temperature=0.2):
+    def chat(self, content, schema, temperature=0.2, max_tokens=600):
         body = {"messages": [{"role": "user", "content": content}],
                 "response_format": {"type": "json_schema", "json_schema": {"name": "answer", "schema": schema}},
-                "temperature": temperature, "chat_template_kwargs": {"enable_thinking": False}}
+                "temperature": temperature, "max_tokens": max_tokens, "chat_template_kwargs": {"enable_thinking": False}}
         req = urllib.request.Request(f"http://127.0.0.1:{LLM_PORT}/v1/chat/completions",
                                      json.dumps(body).encode(), {"Content-Type": "application/json"})
         r = json.load(urllib.request.urlopen(req, timeout=180))

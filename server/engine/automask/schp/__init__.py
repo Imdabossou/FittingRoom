@@ -1,6 +1,7 @@
 from . import networks
 from .utils.transforms import get_affine_transform, transform_logits
 
+import os
 from collections import OrderedDict
 import torch
 import numpy as np
@@ -55,11 +56,13 @@ dataset_settings = {
 class SCHP:
     def __init__(self, ckpt_path, device):
         dataset_type = None
-        if 'lip' in ckpt_path:
+        # only the file name: a folder such as /home/philip or /home/patrick must not decide this
+        ckpt_name = os.path.basename(ckpt_path)
+        if 'lip' in ckpt_name:
             dataset_type = 'lip'
-        elif 'atr' in ckpt_path:
+        elif 'atr' in ckpt_name:
             dataset_type = 'atr'
-        elif 'pascal' in ckpt_path:
+        elif 'pascal' in ckpt_name:
             dataset_type = 'pascal'
         assert dataset_type is not None, 'Dataset type not found in checkpoint path'
         self.device = device

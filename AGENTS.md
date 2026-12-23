@@ -5,7 +5,7 @@ Self-hosted virtual try-on. `server/`: headless Python GPU server (CatVTON try-o
 ## Commands
 
 - App: `cd android && ./gradlew :app:testDebugUnitTest :app:lintRelease :app:assembleRelease` (what CI runs)
-- Server check: `python -m compileall -q server`
+- Server tests (no GPU or models needed): `python -m unittest discover -s server/tests`
 - Server run: `python fittingroom.py --data <dir> --models <dir>` (add `--web` for the test browser UI)
 - Models: `python download_models.py <dir>` (about 6.5 GB)
 - More in [BUILDING.md](BUILDING.md) and [docs/guide.md](docs/guide.md)
@@ -23,6 +23,9 @@ Self-hosted virtual try-on. `server/`: headless Python GPU server (CatVTON try-o
 
 ## Traps
 
+- Renders are cached by photo and item id (`looks.combo`). Ids must never be reused, and anything that changes how an item is worn must call `forget_renders`. Bump `RENDER` when masking or framing changes.
+- Database changes must work on existing databases: see `stop_id_reuse` in `server/app.py` and its test.
+- Only `JobError` messages reach the phone; other exceptions stay in the server log.
 - The root `.gitignore` must anchor `/data/` and `/models/`. An unanchored `data/` silently drops the app's Kotlin `data` package from git.
 - Keep `mipmap-anydpi-v26`. Renaming it to `mipmap-anydpi` breaks aapt, despite the lint warning.
 - Status-bar icons need `SystemBarStyle.auto` per app theme, with a forced-light override on the black camera screen.

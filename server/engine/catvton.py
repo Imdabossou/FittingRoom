@@ -56,8 +56,8 @@ class CatVTON:
     def __init__(self, base_dir, vae_dir, attn_file, device="cuda", dtype=torch.float16):
         self.device, self.dtype = device, dtype
         self.scheduler = DDIMScheduler.from_pretrained(base_dir, subfolder="scheduler")
-        self.vae = AutoencoderKL.from_pretrained(vae_dir).to(device, dtype=dtype)
-        self.unet = UNet2DConditionModel.from_pretrained(base_dir, subfolder="unet").to(device, dtype=dtype)
+        self.vae = AutoencoderKL.from_pretrained(vae_dir, torch_dtype=dtype).to(device)
+        self.unet = UNet2DConditionModel.from_pretrained(base_dir, subfolder="unet", torch_dtype=dtype).to(device)
         _init_adapter(self.unet)
         mods = _attn_modules(self.unet)
         sd = load_file(attn_file)

@@ -30,7 +30,11 @@ cd android
 
 ## The server
 
-Setting up the server from source is in the [setup guide](docs/guide.md#1-the-server). `--web` also serves a simple browser UI for testing. CI checks the server with `python -m compileall -q server`.
+Setting up the server from source is in the [setup guide](docs/guide.md#1-the-server). `--web` also serves a simple browser UI for testing. Its tests fake the models, so they need no GPU or downloads, only `httpx` on top of `requirements.txt`:
+
+```sh
+python -m unittest discover -s server/tests     # what CI runs
+```
 
 ## Licences of the parts
 

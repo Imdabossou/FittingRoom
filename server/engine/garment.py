@@ -76,10 +76,10 @@ def extract(img: Image.Image, guide=None):
 
     # keep the item: the biggest blob, holes filled, edges smoothed
     n, lbl, stats, _ = cv2.connectedComponentsWithStats(m, 8)
-    report = {"ok": False}
+    nothing = {"ok": False, "problem": "Couldn't find the item. Use a plain background that contrasts with it."}
     if n <= 1:
-        report["problem"] = "Couldn't find the item. Use a plain background that contrasts with it."
-        return None, None, report
+        return None, None, nothing
+    report = {"ok": False}
     i = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
     m = (lbl == i).astype(np.uint8)
     cnts, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
@@ -89,6 +89,8 @@ def extract(img: Image.Image, guide=None):
     m = cv2.morphologyEx(cv2.morphologyEx(m, cv2.MORPH_OPEN, k), cv2.MORPH_CLOSE, k)
 
     area = m.mean()
+    if area == 0:  # only specks, which the smoothing removed
+        return None, None, nothing
     x, y, bw, bh = cv2.boundingRect(m)
     touches = x <= b or y <= b or x + bw >= w - b or y + bh >= h - b
     report.update(area=round(float(area), 3), touches_edge=bool(touches))

@@ -9,6 +9,7 @@ matches the one printed here before it trusts the server.
 import argparse
 import hashlib
 import os
+import shutil
 import socket
 import ssl
 import subprocess
@@ -32,7 +33,9 @@ def lan_addresses():
 
 def ensure_cert(tls: Path, names):
     key, cert = tls / "key.pem", tls / "cert.pem"
-    if not cert.exists():
+    if not cert.exists() or not key.exists():
+        if not shutil.which("openssl"):
+            sys.exit("FittingRoom needs the openssl program to make its HTTPS certificate. Install it and start again.")
         tls.mkdir(parents=True, exist_ok=True)
         san = ",".join([f"IP:{n}" if n.replace(".", "").isdigit() else f"DNS:{n}" for n in names])
         subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
@@ -54,6 +57,7 @@ def main():
     ap.add_argument("--llm-device", help="llama.cpp device for the language model, e.g. Vulkan1 (see llama-server --list-devices)")
     a = ap.parse_args()
 
+    os.umask(0o077)  # photos, passcode and keys are for this user account only
     data = Path(a.data).expanduser().resolve()
     data.mkdir(parents=True, exist_ok=True)
     os.environ["FITTINGROOM_DATA"] = str(data)
@@ -69,7 +73,7 @@ def main():
     addrs = lan_addresses()
     key, cert, fp = ensure_cert(data / "tls", addrs + [socket.gethostname(), "localhost", "127.0.0.1"])
     sys.path.insert(0, str(HERE))
-    import app  # noqa: F401  (creates the passcode on first run)
+    import app  # creates the passcode on first run
     passcode = (data / "passcode.txt").read_text().strip()
     print("FittingRoom server", app.VERSION)
     for ad in addrs:
@@ -77,6 +81,7 @@ def main():
     print(f"  Passcode:    {passcode}")
     print(f"  Fingerprint: {fp}")
     print("Enter the address and passcode in the phone app, and check it shows this fingerprint.", flush=True)
+    app.resume()
 
     import uvicorn
     uvicorn.run(app.app, host=a.host, port=a.port, ssl_keyfile=str(key), ssl_certfile=str(cert), log_level="warning")

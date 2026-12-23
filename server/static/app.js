@@ -1,5 +1,5 @@
 "use strict";
-// Wardrobe: vanilla JS, no build step.
+// FittingRoom test UI: vanilla JS, no build step.
 
 // ---------- theme: follow the system, remember an override ----------
 const THEME_KEY = "wardrobe-theme";
@@ -98,7 +98,7 @@ function signIn() {
     try { await api("/api/login", { method: "POST", body: fd }); start(); }
     catch (ex) { err.textContent = ex.message; input.select(); }
   } },
-    h("h1", {}, "Wardrobe"),
+    h("h1", {}, "FittingRoom"),
     h("p", { class: "muted" }, "Enter the passcode from the server's data folder (passcode.txt)."),
     input, err, h("button", { class: "btn primary wide" }, "Sign in"));
   $("#screen").replaceChildren(form);
@@ -312,7 +312,7 @@ function drawCloset() {
     h("div", { class: "chips", role: "group", "aria-label": "Show" }, filters.map(([k, n]) =>
       h("button", { class: "chip", "aria-pressed": String(closetFilter === k), onclick: () => { closetFilter = k; drawCloset(); } }, n))),
     list.length ? h("div", { class: "grid" }, list.map((i) => h("button", { class: "card", onclick: () => itemSheet(i) },
-      h("div", { class: "pic" }, h("img", { src: img(i.file_cut), alt: "", loading: "lazy" }), !i.tagged ? h("span", { class: "badge" }, "Naming…") : null),
+      h("div", { class: "pic" }, h("img", { src: img(i.file_cut), alt: "", loading: "lazy" }), i.tagged !== 1 ? h("span", { class: "badge" }, i.tagged ? "Not named" : "Naming…") : null),
       h("span", { class: "label" }, i.name), h("span", { class: "sub" }, (i.colours || []).join(", ")))))
       : h("div", { class: "empty-state" }, h("h2", {}, S.items.length ? "Nothing here yet" : "Your closet is empty"),
         h("p", { class: "muted" }, "Lay an item flat on a plain sheet or floor and take a photo from above. The server cuts it out and names it.")),

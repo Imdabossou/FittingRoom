@@ -39,7 +39,8 @@ Install the APK from [Releases](../../../releases) on Android 10 or newer. Open 
 
 The app talks only to your server, over HTTPS. The server makes its own certificate; the app shows its
 fingerprint when you first connect and from then on trusts that certificate and nothing else. The
-server is protected by a passcode. Photos, clothes and looks are stored on the server only; deleting a
+server is protected by a passcode. To choose your own, or to sign out every phone (say, one you lost),
+change `passcode.txt` in the data folder and restart the server. Photos, clothes and looks are stored on the server only; deleting a
 photo deletes every look made from it. No model is called over the internet.
 
 ## Known gaps

@@ -30,5 +30,9 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - name: Byte-compile the server
-        run: python -m compileall -q server
+      - name: Test the server
+        run: |
+          grep -E '^(numpy|opencv-python-headless|pillow|fastapi|python-multipart)==' server/requirements.txt > /tmp/requirements.txt
+          pip install -r /tmp/requirements.txt httpx==0.29.0
+          python -m compileall -q server
+          python -m unittest discover -s server/tests
