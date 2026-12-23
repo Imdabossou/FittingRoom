@@ -22,7 +22,7 @@ from engine.garment import extract
 from gpu import JobError, Worker, image_part
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 DATA = Path(os.environ.get("FITTINGROOM_DATA", ROOT.parent / "data"))
 MODELS = os.environ.get("FITTINGROOM_MODELS", str(ROOT.parent / "models"))
 WEB = os.environ.get("FITTINGROOM_WEB") == "1"  # the browser UI is for quick testing; the phone app is the UI
@@ -262,7 +262,11 @@ def img(name: str):
     if "/" in name or ".." in name:
         raise HTTPException(404)
     p = DATA / "img" / name
-    if not p.exists():
+    try:
+        found = p.is_file()
+    except (OSError, ValueError):  # a name no file can have, such as one that's too long
+        found = False
+    if not found:
         raise HTTPException(404)
     return FileResponse(p)
 

@@ -139,6 +139,13 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(r.status_code, 404)
         self.assertNotIn("immutable", r.headers["cache-control"])
 
+    def test_odd_image_names_are_not_found(self):
+        (srv.DATA / "img" / "real.jpg").write_bytes(png())
+        self.assertEqual(self.c.get("/img/real.jpg").status_code, 200)
+        for name in ("%2e", "%2e%2e", "%2e%2e%2fkey.bin", "real.jpg%00", "x" * 300):
+            with self.subTest(name[:20]):
+                self.assertEqual(self.c.get("/img/" + name).status_code, 404)
+
     # ---- bad input gets an answer, not a crash
     def test_bad_bodies(self):
         for path, body in (("/api/tryon", "[]"), ("/api/tryon", "{}"), ("/api/tryon", "nope"),
